@@ -124,6 +124,8 @@ services:
       - BASEROW_RUN_MINIMAL=yes
       - BASEROW_ENABLE_OTEL=false
       - BASEROW_DISABLE_PUBLIC_URL_CHECK=yes
+      # The build asks the site by its service name from the web container: a host the site must accept.
+      - BASEROW_EXTRA_ALLOWED_HOSTS=baserow
       - DISABLE_ANONYMOUS_PUBLIC_VIEW_WS_CONNECTIONS=false
       - TZ=UTC
     expose:
