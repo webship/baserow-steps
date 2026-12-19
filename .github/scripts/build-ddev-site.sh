@@ -52,12 +52,13 @@ site_api() {
   printf '%s\n' "$ACCOUNT_PASSWORD" | python3 "${PACK_SITE}/baserow-site.py" "$1" "$APP_URL"
 }
 
-# Wait until the site's API and its web front end answer, from inside the web container.
+# Wait until the site's API and its web front end answer, from inside the web container. The front end answers only
+# for its own address (any other host is taken for a published application of the site), so it is asked with it.
 wait_for_site() {
   local attempt
   for attempt in $(seq 1 300); do
     if ddev exec "curl -fsS http://baserow/api/_health/" < /dev/null > /dev/null 2>&1 \
-      && ddev exec "curl -fsS -o /dev/null http://baserow/login" < /dev/null > /dev/null 2>&1; then
+      && ddev exec "curl -fsS -o /dev/null -H 'Host: ${HOST}' http://baserow/login" < /dev/null > /dev/null 2>&1; then
       return 0
     fi
     sleep 3
