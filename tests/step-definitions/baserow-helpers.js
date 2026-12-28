@@ -10,7 +10,9 @@
 // reading only), and the masking of every secret.
 //
 // The site is a single-page application. It keeps the session in a cookie (a refresh token, with the session's id
-// beside it) and talks to its API (/api/...) with an access token it gets from that cookie. A table's grid draws its
+// beside it) and talks to its API (/api/...) with an access token it gets from that cookie. Each time it gets one, the
+// site gives a new refresh token and revokes the one it was given: a revoked token works for 30 seconds more, and used
+// after that it signs the whole session off. So the pack only ever puts back the newest token. A table's grid draws its
 // rows in two halves (the primary field on the left, the other fields on the right); a filter, a sort or a hidden
 // field is saved on the view at once. A step waits for the page's load, for the requests it sends to come back, and for
 // the grid's own rows, never on the clock. The site keeps a live connection (a websocket) open, so "no more requests"
@@ -33,7 +35,9 @@ const PREFIX = 'Webship test';
 const SESSION_COOKIES = ['jwt_token', 'user_session'];
 
 // The sessions of the accounts, by handle, for the run: an account goes through the sign-in form once, and its session
-// is put back after that (while the site still accepts it).
+// is put back after that (while the site still accepts it). What is kept is the newest session of the account: the
+// one the browser holds after the pack asked the site who it is, and the one it ends a scenario with (the site's pages
+// get a new refresh token on each load).
 const sessions = new Map();
 
 // The site's API, signed in as the manager, through a request client of its own.
@@ -203,8 +207,9 @@ async function storedSession(world) {
   return kept.some((c) => c.name === 'jwt_token') ? kept : null;
 }
 
-/** Forget the browser's session on the site: a visitor. */
+/** Forget the browser's session on the site: a visitor. The newest session of the account signed in is kept first. */
 async function dropSession(world) {
+  if (world.amSignedIn && sessions.has(world.amSignedIn)) await keepSession(world, world.amSignedIn);
   const host = new URL(base(world)).hostname;
   for (const name of SESSION_COOKIES) await world.page.context().clearCookies({ name, domain: host }).catch(() => {});
   world.amSignedIn = '';
@@ -216,18 +221,39 @@ async function putSession(world, cookies) {
 }
 
 /**
- * The account the site knows this browser's session as, asked from its API with the browser's refresh token (which
- * stays valid: the site gives a new access token and leaves the session as it is), or null: { email, name }.
+ * The account the site knows this browser's session as, or null: { email, name, staff }. The site's API is asked with
+ * the browser's refresh token, the way the site's own pages ask it. The answer holds a new refresh token, and the one
+ * sent is revoked: the new one goes into the browser's cookies, as another tab of the site puts it there, so the
+ * browser keeps a session the site accepts.
  */
 async function currentUser(world) {
   const session = await storedSession(world);
   if (!session) return null;
   const token = session.find((c) => c.name === 'jwt_token').value;
-  const r = await world.page.context().request.post(url(world, '/api/user/token-refresh/'), { data: { refresh_token: token }, failOnStatusCode: false }).catch(() => null);
-  if (!r || r.status() !== 200) return null;
-  const user = ((await r.json().catch(() => ({}))) || {}).user || {};
+  const answer = await webship.sendRequest(world, { method: 'POST', url: url(world, '/api/user/token-refresh/'), data: { refresh_token: token } });
+  if (answer.status !== 200 || !answer.data || typeof answer.data !== 'object') return null;
+  await putRotated(world, session, answer.data);
+  const user = answer.data.user || {};
   if (!user.username) return null;
   return { email: user.username, name: user.first_name || '', staff: Boolean(user.is_staff) };
+}
+
+/**
+ * Put the refresh token and the session id a refresh answered with into the browser's cookies, in place of the ones it
+ * revoked; each cookie keeps its own domain, path and flags. A site that does not rotate its refresh tokens answers
+ * none, and the cookies stay as they are.
+ */
+async function putRotated(world, session, answer) {
+  const values = { jwt_token: answer.refresh_token, user_session: answer.user_session };
+  const rotated = session.filter((c) => values[c.name]).map((c) => Object.assign({}, c, { value: values[c.name] }));
+  if (rotated.length) await world.page.context().addCookies(rotated);
+}
+
+/** Keep the browser's session as the newest session of an account, the one to put back next time. */
+async function keepSession(world, handle) {
+  const session = await storedSession(world);
+  if (session) sessions.set(handle, session);
+  world.amSignedIn = handle;
 }
 
 /** The sign-in form on the page: its fields and its button. */
@@ -280,14 +306,17 @@ async function submitLogin(world, email, password) {
 async function signInAs(world, handle) {
   const page = world.page;
   const user = resolveUser(world, handle);
-  const check = async () => { const me = await currentUser(world); return Boolean(me && same(me.email, user.email)); };
-  if (world.amSignedIn === handle && (await check())) return;
+  const isUser = (me) => Boolean(me && same(me.email, user.email));
+  if (world.amSignedIn === handle && isUser(await currentUser(world))) {
+    await keepSession(world, handle);
+    return;
+  }
   await dropSession(world);
   const kept = sessions.get(handle);
   if (kept) {
     await putSession(world, kept);
-    if (await check()) {
-      world.amSignedIn = handle;
+    if (isUser(await currentUser(world))) {
+      await keepSession(world, handle);
       // A page of the site that is open draws the account it loaded with: open it again for the new one.
       if (page.url().startsWith(base(world)) && !/\/login|\/signup/.test(page.url())) await go(page, page.url());
       return;
@@ -296,12 +325,12 @@ async function signInAs(world, handle) {
     await dropSession(world);
   }
   await submitLogin(world, user.email, user.password);
-  if (!(await until(check, WAIT.element))) {
+  // The site sets the session's cookies with the page it opens after the sign-in: ask until it knows the account.
+  if (!isUser(await webship.readUntil(world, () => currentUser(world), isUser, webship.waitBudget(world)))) {
     const said = await refusal(page);
     throw failure(page, `The "${handle}" user could not log in${said ? `: ${said}` : '.'}`, { hint: `Check its email address and password in worldParameters.users; the build of the site makes the account "${user.email}".` });
   }
-  sessions.set(handle, await storedSession(world));
-  world.amSignedIn = handle;
+  await keepSession(world, handle);
 }
 
 /** Wait until the signed-in layout has drawn (its sidebar with the account's name at its foot). */
@@ -418,6 +447,9 @@ Before(async function () {
 });
 
 After(async function () {
+  // The site's pages got a new refresh token on each load and revoked the one before: the session to put back next
+  // time is the one the browser ends the scenario with.
+  if (this.page && this.amSignedIn && sessions.has(this.amSignedIn)) await keepSession(this, this.amSignedIn);
   if (!this.page || !this.amMade) return;
   const named = (t) => String(t || '').startsWith(PREFIX);
   const trashes = new Set();
@@ -449,7 +481,7 @@ After(async function () {
 
 module.exports = {
   WAIT, PREFIX, failure, friendly, hide, base, url, settings, resolveUser, until, fold, holds, same, exactly, quoted, list,
-  loading, settle, go, isApi, doAndAwait, storedSession, dropSession, putSession, currentUser, loginForm, refusal,
-  submitLogin, signInAs, layoutReady, openContext, needContext, closeContexts, dropdownItems, chooseInDropdown, openModal,
-  api, allTables,
+  loading, settle, go, isApi, doAndAwait, storedSession, dropSession, putSession, putRotated, keepSession, currentUser,
+  loginForm, refusal, submitLogin, signInAs, layoutReady, openContext, needContext, closeContexts, dropdownItems,
+  chooseInDropdown, openModal, api, allTables,
 };
