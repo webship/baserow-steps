@@ -7,6 +7,7 @@
 // baserow-tables.steps.js (a table's grid, its rows, fields and views).
 
 const { Given, When, Then } = require('@cucumber/cucumber');
+const { readUntil, waitBudget } = require('webship-js/tests/step-definitions/webship');
 const h = require('./baserow-helpers');
 
 /**
@@ -135,10 +136,12 @@ Then(/^(I |we )*should( not)* see the sign-in form$/, async function (pronounCas
  */
 Then(/^(I |we )*should be logged in as "([^"]*)"$/, async function (pronounCase, handle) {
   const user = h.resolveUser(this, handle);
-  const me = await h.until(() => h.currentUser(this), h.WAIT.element);
+  const me = await readUntil(this, () => h.currentUser(this), Boolean, waitBudget(this));
   if (!me) throw h.failure(this.page, `The browser has no session: it is not logged in as "${handle}".`, { hint: `Log in with the "${handle}" user first.` });
   if (!h.same(me.email, user.email)) throw h.failure(this.page, `The session is not the "${handle}" user's: the site knows it as "${me.email}".`, { hint: `Log in with the "${handle}" user first.` });
-  if (/\/login|\/signup/.test(this.page.url())) await h.go(this.page, h.url(this, '/dashboard'));
+  // The sidebar is on the site's own pages: its dashboard is opened when the browser shows none (a session put back
+  // opens no page) or shows the sign-in or the sign-up form.
+  if (!this.page.url().startsWith(h.base(this)) || /\/login|\/signup/.test(this.page.url())) await h.go(this.page, h.url(this, '/dashboard'));
   await h.layoutReady(this.page);
   const foot = h.fold(await this.page.locator('.sidebar__foot').first().innerText().catch(() => ''));
   if (!h.holds(foot, user.username)) throw h.failure(this.page, `The sidebar names "${foot}", not "${user.username}".`, { hint: 'The name at the foot of the sidebar is the account\'s own name.' });
