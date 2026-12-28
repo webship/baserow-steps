@@ -1,6 +1,6 @@
 {
   "name": "@webship-js/baserow-steps",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Cucumber step definitions for no-code databases of the open-source Baserow kind, a pack for webship-js (Playwright and Cucumber): signing in and its refusals, the sign-up form's refusals, the workspaces and their members, a table's grid (rows, fields, search, filters, sorts, hidden fields), adding, editing, expanding and deleting rows, adding and deleting fields, creating and deleting views, and the instance's admin pages. What a scenario makes is removed at its end.",
   "main": "tests/step-definitions/baserow-helpers.js",
   "files": [
