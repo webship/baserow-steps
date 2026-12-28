@@ -49,6 +49,11 @@ ORDERS = [
     ('Epsilon Cafe', 'New', 150),
 ]
 
+# A change the site refuses because another of its operations holds the field or the table (a 409
+# ERROR_FAILED_TO_LOCK_FIELD_DUE_TO_CONFLICT or ..._TABLE_...: it works on a new table in the background for a moment)
+# is sent again, as its answer asks, up to this many times, 3 seconds apart.
+CONFLICT_TRIES = 10
+
 CONTEXT = ssl.create_default_context()
 CONTEXT.check_hostname = False
 CONTEXT.verify_mode = ssl.CERT_NONE
@@ -72,7 +77,7 @@ class Site:
         headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
         if token:
             headers['Authorization'] = f'JWT {token}'
-        for attempt in range(tries):
+        for attempt in range(max(tries, CONFLICT_TRIES)):
             request = urllib.request.Request(f'{self.url}/api/{path}', data=data, method=method, headers=headers)
             try:
                 with urllib.request.urlopen(request, context=CONTEXT, timeout=120) as response:
@@ -80,7 +85,9 @@ class Site:
                     return json.loads(text) if text else None
             except urllib.error.HTTPError as error:
                 text = error.read().decode(errors='replace')
-                if error.code >= 500 and attempt + 1 < tries:
+                starting = error.code >= 500 and attempt + 1 < tries
+                busy = error.code == 409 and '"ERROR_FAILED_TO_LOCK_' in text and attempt + 1 < CONFLICT_TRIES
+                if starting or busy:
                     time.sleep(3)
                     continue
                 raise ApiError(error.code, text) from None
