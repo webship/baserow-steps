@@ -275,8 +275,9 @@ Roles as Baserow documents them: https://baserow.io/user-docs/permissions-overvi
 database container of DDEV's own):
 
 1. the official all-in-one image `baserow/baserow` 3.0.2 as a service of the project, capped at 2 GB, with one worker
-   of each kind, its files and its database in a volume of the project; the site sets up its database on its first
-   start (the build waits on its API, not on the image's own health check);
+   of each kind and no templates (the suite uses none), its files and its database in a volume of the project; the
+   site sets up its database on its first start (the build waits on its API, not on the image's own health check, and
+   stops at once with the site's log when the container stops);
 2. the project's web server passes every request on to it (`.ddev/nginx_full/nginx-site.conf`), with the upgrade its
    live connection needs, and answers its own health check;
 3. through the site's own API, by the site script ([`site/baserow-site.py`](site/baserow-site.py)): the first account

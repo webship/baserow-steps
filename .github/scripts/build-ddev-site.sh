@@ -61,6 +61,13 @@ wait_for_site() {
       && ddev exec "curl -fsS -o /dev/null -H 'Host: ${HOST}' http://baserow/login" < /dev/null > /dev/null 2>&1; then
       return 0
     fi
+    # A first start that fails stops the whole container (its process manager stops every process when one fails):
+    # say so at once, with its log, instead of waiting out the attempts.
+    if [ "$(docker inspect -f '{{.State.Running}}' "ddev-${PROJECT_NAME}-baserow" 2> /dev/null)" != "true" ]; then
+      echo "The site's container stopped before the site came up; the end of its log:" >&2
+      ddev logs -s baserow --tail 80 < /dev/null >&2 || true
+      return 1
+    fi
     sleep 3
   done
   echo "The site did not come up; the end of its log:" >&2
@@ -123,6 +130,10 @@ services:
       - BASEROW_AMOUNT_OF_WORKERS=1
       - BASEROW_AMOUNT_OF_GUNICORN_WORKERS=1
       - BASEROW_RUN_MINIMAL=yes
+      # No templates: on the first start a worker would import them (about 170) while the database is still being set
+      # up, and both make the same content types, so the set-up can fail on a duplicate key and stop the container.
+      # The suite uses no template.
+      - BASEROW_TRIGGER_SYNC_TEMPLATES_AFTER_MIGRATION=false
       - BASEROW_ENABLE_OTEL=false
       - BASEROW_DISABLE_PUBLIC_URL_CHECK=yes
       # The build asks the site by its service name from the web container: a host the site must accept.
